@@ -1,0 +1,5 @@
+{
+  "name": "Hyperliquid Wallet Monitor",
+  "description": "An application to monitor a specific Hyperliquid wallet for any position changes (open, close, modify) and send notifications to a Telegram channel.",
+  "requestFramePermissions": []
+}
