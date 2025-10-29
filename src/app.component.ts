@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, inject, signal, OnInit } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { ReactiveFormsModule, FormGroup, FormControl, Validators } from '@angular/forms';
 import { interval, Subject, switchMap, takeUntil, tap, startWith } from 'rxjs';
@@ -41,14 +41,17 @@ import { ClearinghouseState, Position } from './models/hyperliquid.model';
               </div>
             </div>
             <div class="mt-6 text-center">
-              <button type="submit" [disabled]="configForm.invalid || monitoring()"
-                class="bg-purple-600 hover:bg-purple-700 disabled:bg-gray-500 disabled:cursor-not-allowed text-white font-bold py-2 px-6 rounded-lg transition duration-300">
-                @if (monitoring()) {
-                  <span>Monitoring...</span>
-                } @else {
-                  <span>Start Monitoring</span>
-                }
-              </button>
+              @if (!monitoring()) {
+                <button type="submit" [disabled]="configForm.invalid"
+                  class="bg-purple-600 hover:bg-purple-700 disabled:bg-gray-500 disabled:cursor-not-allowed text-white font-bold py-2 px-6 rounded-lg transition duration-300">
+                  Start Monitoring
+                </button>
+              } @else {
+                <button type="button" (click)="stopMonitoring()"
+                  class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-6 rounded-lg transition duration-300">
+                  Stop Monitoring
+                </button>
+              }
             </div>
           </form>
           @if (error()) {
@@ -122,12 +125,13 @@ import { ClearinghouseState, Position } from './models/hyperliquid.model';
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class AppComponent implements OnDestroy {
+export class AppComponent implements OnInit, OnDestroy {
   private hyperliquidService = inject(HyperliquidService);
   private telegramService = inject(TelegramService);
   private destroy$ = new Subject<void>();
   private previousState: ClearinghouseState | null = null;
   private readonly POLLING_INTERVAL_MS = 30000; // 30 seconds
+  private readonly CONFIG_KEY = 'hyperliquid_monitor_config';
 
   configForm: FormGroup;
 
@@ -143,10 +147,33 @@ export class AppComponent implements OnDestroy {
       chatId: new FormControl('', Validators.required),
     });
   }
+
+  ngOnInit(): void {
+    this.loadConfigAndStartMonitoring();
+  }
   
   ngOnDestroy(): void {
     this.destroy$.next();
     this.destroy$.complete();
+  }
+
+  private loadConfigAndStartMonitoring(): void {
+    const savedConfig = localStorage.getItem(this.CONFIG_KEY);
+    if (savedConfig) {
+      try {
+        const config = JSON.parse(savedConfig);
+        this.configForm.patchValue(config);
+        
+        if (this.configForm.valid) {
+          this.startMonitoring();
+        } else {
+          localStorage.removeItem(this.CONFIG_KEY);
+        }
+      } catch (e) {
+        console.error("Failed to parse saved config:", e);
+        localStorage.removeItem(this.CONFIG_KEY);
+      }
+    }
   }
 
   startMonitoring(): void {
@@ -154,12 +181,16 @@ export class AppComponent implements OnDestroy {
       return;
     }
     
+    const config = this.configForm.getRawValue();
+    localStorage.setItem(this.CONFIG_KEY, JSON.stringify(config));
+
     this.monitoring.set(true);
     this.error.set(null);
     this.state.set(null);
+    this.previousState = null; // Ensure a clean slate for comparisons
     this.configForm.disable();
 
-    const { userAddress, botToken, chatId } = this.configForm.getRawValue();
+    const { userAddress, botToken, chatId } = config;
 
     interval(this.POLLING_INTERVAL_MS)
       .pipe(
@@ -192,8 +223,15 @@ export class AppComponent implements OnDestroy {
 
   stopMonitoring(): void {
     this.destroy$.next();
+    this.destroy$.complete();
+    this.destroy$ = new Subject<void>(); // Re-create for the next start
+
     this.monitoring.set(false);
     this.configForm.enable();
+    localStorage.removeItem(this.CONFIG_KEY);
+    this.previousState = null;
+    this.state.set(null);
+    this.error.set(null);
   }
 
   private checkForChangesAndNotify(currentState: ClearinghouseState, botToken: string, chatId: string): void {
